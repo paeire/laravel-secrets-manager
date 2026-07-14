@@ -1,10 +1,15 @@
 {
     "name": "paeire/laravel-secrets-manager",
-    "description": "Connection to aws secrets manager",
+    "description": "Load AWS Secrets Manager secrets into Laravel's configuration at boot, with optional RDS rotation support and configurable caching.",
     "type": "library",
-    "require": {
-        "aws/aws-sdk-php": "^3.0"
-    },
+    "keywords": [
+        "laravel",
+        "aws",
+        "secrets-manager",
+        "secrets",
+        "rds",
+        "rotation"
+    ],
     "license": "MIT",
     "authors": [
         {
@@ -13,10 +18,28 @@
             "role": "Developer"
         }
     ],
+    "require": {
+        "php": "^8.1",
+        "aws/aws-sdk-php": "^3.0",
+        "illuminate/support": "^10.0|^11.0|^12.0",
+        "illuminate/console": "^10.0|^11.0|^12.0"
+    },
+    "require-dev": {
+        "orchestra/testbench": "^8.0|^9.0|^10.0",
+        "phpunit/phpunit": "^10.0|^11.0"
+    },
     "autoload": {
         "psr-4": {
             "Paeire\\LaravelSecretsManager\\": "src/"
         }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Paeire\\LaravelSecretsManager\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "vendor/bin/phpunit"
     },
     "extra": {
         "laravel": {
@@ -24,5 +47,10 @@
                 "Paeire\\LaravelSecretsManager\\SecretsServiceProvider"
             ]
         }
-    }
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
 }

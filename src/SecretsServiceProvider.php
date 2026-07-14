@@ -4,108 +4,162 @@ namespace Paeire\LaravelSecretsManager;
 
 use Aws\SecretsManager\SecretsManagerClient;
 use Illuminate\Support\ServiceProvider;
+use Paeire\LaravelSecretsManager\Console\RefreshSecretsCommand;
 
 class SecretsServiceProvider extends ServiceProvider
 {
     public function register(): void
-    {   
-        if (config('secrets.full_config')) {
-            $this->loadSecrets();
-        }
-        if(config('secrets.rds_rotation'))
-        {
-            $this->rdsWRotation();
+    {
+        // Merge defaults FIRST so config('secrets.*') always resolves, whether
+        // or not the host app has published config/secrets.php. Reading these
+        // flags before merging is what caused secrets to silently not load.
+        $this->mergeConfigFrom(__DIR__ . '/../config/secrets.php', 'secrets');
 
+        $this->app->singleton(SecretsCache::class);
+
+        if (config('secrets.full_config')) {
+            $this->loadFullConfig();
         }
-        if($this->app)
-        $this->mergeConfigFrom(
-            __DIR__ . '/../config/secrets.php',
-            'secrets'
-        );
+
+        if (config('secrets.rds_rotation')) {
+            $this->loadRdsRotation();
+        }
     }
 
-    protected function rdsWRotation(): void
+    /**
+     * Load the general secret. Each key is applied to the config repository and
+     * also exported to the process environment, so a value works whether the
+     * app reads it via config() (e.g. "database.connections.mysql.host") or via
+     * env() (e.g. a flat "RECAPTCHA_SECRET_LOG_KEY").
+     */
+    protected function loadFullConfig(): void
     {
         try {
-            $tagsArray = array(
-                'username' => 'database.connections.mysql.username',
-                'password' => 'database.connections.mysql.password',
-                'engine' => 'engine',
-                'host' => 'database.connections.mysql.host',
-                'port' => 'port',
-                'dbClusterIdentifier' => 'dbClusterIdentifier',
+            $secretId = config('secrets.secret_id');
+
+            $secrets = $this->cache()->remember(
+                SecretsCache::fullKey($secretId),
+                config('secrets.cache', []),
+                fn () => $this->fetchSecret($secretId)
             );
-            $client = new \Aws\SecretsManager\SecretsManagerClient([
-                'region' => config('secrets.region', 'us-east-1'),
-                'version' => 'latest',
-            ]);
-
-            $result = $client->getSecretValue([
-                'SecretId' => config('secrets.rds_secret_id'),
-            ]);
-
-            $secrets = json_decode($result['SecretString'], true);
-
-            error_log('[SecretsManager] Loaded: ' . json_encode($secrets));
-            
 
             foreach ($secrets as $key => $value) {
-                $envKey = $tagsArray[$key];
-                putenv("$envKey=$value");
-                $_ENV[$envKey] = $value;
-                $_SERVER[$envKey] = $value;
-                config()->set("$envKey", $value);
-            }   
+                config()->set($key, $value);
+                $this->exportEnv($key, $value);
+            }
+        } catch (\Throwable $e) {
+            $this->handleFailure('full config', $e);
+        }
+    }
 
-            if(config('secrets.rds_read_write'))
-            {
-                $read = 'database.connections.mysql.read.host';
-                $write = 'database.connections.mysql.write.host';
-                $host = config('database.connections.mysql.host');
-                putenv("$read=$host");
-                $_ENV[$read] = $host;
-                $_SERVER[$read] = $host;
-                config()->set("$read", $host);
+    /**
+     * Mirror a scalar secret value into the process environment so it is
+     * reachable through env(), not only config(). Structured (array) values
+     * can't be represented as env vars, so they are left to config() only.
+     */
+    protected function exportEnv(string $key, mixed $value): void
+    {
+        if (is_array($value)) {
+            return;
+        }
 
-                putenv("$write=$host");
-                $_ENV[$write] = $host;
-                $_SERVER[$write] = $host;
-                config()->set("$write", $host);
+        $string = match (true) {
+            is_bool($value) => $value ? 'true' : 'false',
+            is_null($value) => '',
+            default => (string) $value,
+        };
+
+        putenv("{$key}={$string}");
+        $_ENV[$key] = $string;
+        $_SERVER[$key] = $string;
+    }
+
+    /**
+     * Load an AWS RDS rotation secret and map its standard keys onto the mysql
+     * connection. Iterating over the map (not the secret) fixes the port
+     * mapping and safely ignores extra keys AWS may include (dbname, engine,
+     * dbClusterIdentifier, dbInstanceIdentifier, ...).
+     */
+    protected function loadRdsRotation(): void
+    {
+        $map = [
+            'username' => 'database.connections.mysql.username',
+            'password' => 'database.connections.mysql.password',
+            'host'     => 'database.connections.mysql.host',
+            'port'     => 'database.connections.mysql.port',
+        ];
+
+        try {
+            $secretId = config('secrets.rds_secret_id');
+
+            $secret = $this->cache()->remember(
+                SecretsCache::rdsKey($secretId),
+                config('secrets.rds_cache', []),
+                fn () => $this->fetchSecret($secretId)
+            );
+
+            foreach ($map as $key => $path) {
+                if (array_key_exists($key, $secret)) {
+                    config()->set($path, $secret[$key]);
+                }
             }
 
-
+            if (config('secrets.rds_read_write')) {
+                $host = config('database.connections.mysql.host');
+                config()->set('database.connections.mysql.read.host', $host);
+                config()->set('database.connections.mysql.write.host', $host);
+            }
         } catch (\Throwable $e) {
-            error_log('[SecretsManager] Failed to load rds secrets: ' . $e->getMessage());
+            $this->handleFailure('RDS rotation', $e);
         }
     }
 
-    protected function loadSecrets(): void
+    /**
+     * Fetch and decode a secret from AWS Secrets Manager.
+     *
+     * @return array<string, mixed>
+     */
+    protected function fetchSecret(string $secretId): array
     {
-        try {
-            $client = new \Aws\SecretsManager\SecretsManagerClient([
-                'region' => config('secrets.region', 'us-east-1'),
-                'version' => 'latest',
-            ]);
+        $result = $this->makeClient()->getSecretValue([
+            'SecretId' => $secretId,
+        ]);
 
-            $result = $client->getSecretValue([
-                'SecretId' => config('secrets.secret_id'),
-            ]);
+        return json_decode($result['SecretString'] ?? '{}', true) ?: [];
+    }
 
-            $secrets = json_decode($result['SecretString'], true);
+    /**
+     * Build the AWS client. If a SecretsManagerClient is bound in the container
+     * it is used instead, which lets consumers supply a preconfigured client
+     * and lets tests inject a mock.
+     */
+    protected function makeClient(): SecretsManagerClient
+    {
+        if ($this->app->bound(SecretsManagerClient::class)) {
+            return $this->app->make(SecretsManagerClient::class);
+        }
 
-            //error_log('[SecretsManager] Loaded: ' . json_encode($secrets));
+        return new SecretsManagerClient([
+            'region'  => config('secrets.region', 'us-east-1'),
+            'version' => 'latest',
+        ]);
+    }
 
-            foreach ($secrets as $key => $value) {
-                putenv("$key=$value");
-                $_ENV[$key] = $value;
-                $_SERVER[$key] = $value;
-                config()->set("$key", $value);
-            }   
+    protected function cache(): SecretsCache
+    {
+        return $this->app->make(SecretsCache::class);
+    }
 
+    /**
+     * Log a load failure WITHOUT leaking secret values, and optionally re-throw
+     * so apps that require secrets can fail fast.
+     */
+    protected function handleFailure(string $context, \Throwable $e): void
+    {
+        error_log("[laravel-secrets-manager] Failed to load {$context}: {$e->getMessage()}");
 
-
-        } catch (\Throwable $e) {
-            error_log('[SecretsManager] Failed to load secrets: ' . $e->getMessage());
+        if (config('secrets.throw_on_failure', false)) {
+            throw $e;
         }
     }
 
@@ -113,6 +167,10 @@ class SecretsServiceProvider extends ServiceProvider
     {
         $this->publishes([
             __DIR__ . '/../config/secrets.php' => config_path('secrets.php'),
-        ], 'config');
+        ], ['config', 'secrets-config']);
+
+        if ($this->app->runningInConsole()) {
+            $this->commands([RefreshSecretsCommand::class]);
+        }
     }
 }
