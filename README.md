@@ -7,7 +7,7 @@ configurable caching, and a command to refresh the cache.
 
 ## Requirements
 
-- PHP 8.1+
+- PHP 8.2+
 - Laravel 10, 11 or 12
 - AWS credentials available through the standard
   [AWS credential provider chain](https://docs.aws.amazon.com/sdk-for-php/v3/developer-guide/guide_credentials.html)
