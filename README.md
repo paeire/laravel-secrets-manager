@@ -145,6 +145,8 @@ sensitive.
 
 ## Failure handling
 
+A secret that is empty, binary or not a JSON object counts as a failure.
+
 By default, a failure to load secrets is logged (without leaking values) and the app
 continues to boot. Set `SECRETS_THROW_ON_FAILURE=true` to fail fast when secrets are
 mandatory.

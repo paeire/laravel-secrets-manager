@@ -194,7 +194,13 @@ class SecretsServiceProvider extends ServiceProvider
             'SecretId' => $secretId,
         ]);
 
-        return json_decode($result['SecretString'] ?? '{}', true) ?: [];
+        $secret = json_decode($result['SecretString'] ?? '', true);
+
+        if (! is_array($secret) || $secret === []) {
+            throw new \UnexpectedValueException("Secret [{$secretId}] is not a non-empty JSON object.");
+        }
+
+        return $secret;
     }
 
     /**
