@@ -10,12 +10,15 @@ use Paeire\LaravelSecretsManager\Console\RefreshSecretsCommand;
 
 class SecretsServiceProvider extends ServiceProvider
 {
+    private const ORIGINALS = 'LARAVEL_SECRETS_MANAGER_ORIGINALS';
+
     private static bool $skipSecrets = false;
 
     private static array $originalEnv = [];
 
     public static function withoutSecrets(callable $callback): mixed
     {
+        self::adoptInheritedEnv();
         $exported = [];
 
         foreach (self::$originalEnv as $key => $original) {
@@ -67,7 +70,18 @@ class SecretsServiceProvider extends ServiceProvider
     protected function isCachingConfig(): bool
     {
         return $this->app->runningInConsole()
-            && array_intersect($_SERVER['argv'] ?? [], ['config:cache', 'optimize']) !== [];
+            && in_array($this->commandName(), ['config:cache', 'optimize'], true);
+    }
+
+    private function commandName(): ?string
+    {
+        foreach (array_slice($_SERVER['argv'] ?? [], 1) as $argument) {
+            if (! str_starts_with($argument, '-')) {
+                return $argument;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -112,8 +126,33 @@ class SecretsServiceProvider extends ServiceProvider
             default => (string) $value,
         };
 
+        if ($key === self::ORIGINALS) {
+            return;
+        }
+
+        self::adoptInheritedEnv();
         self::$originalEnv[$key] ??= self::readEnv($key);
         self::writeEnv($key, [$string, $string, $string]);
+        self::shareOriginalEnv();
+    }
+
+    private static function shareOriginalEnv(): void
+    {
+        $originals = json_encode(
+            array_map(fn ($values) => $values[0] ?? $values[1] ?? $values[2], self::$originalEnv),
+            JSON_INVALID_UTF8_SUBSTITUTE
+        );
+
+        self::writeEnv(self::ORIGINALS, [$originals, $originals, $originals]);
+    }
+
+    private static function adoptInheritedEnv(): void
+    {
+        $originals = json_decode((string) getenv(self::ORIGINALS), true);
+
+        foreach (is_array($originals) ? $originals : [] as $key => $value) {
+            self::$originalEnv[$key] ??= [$value, $value, $value];
+        }
     }
 
     private static function readEnv(string $key): array

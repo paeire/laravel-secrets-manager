@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-28
+
+### Fixed
+
+- Secret loading is skipped only when the command itself is `config:cache` or `optimize`, not when
+  an argument has that name.
+
+### Security
+
+- Further hardened config and secrets caching. Upgrade and run `php artisan config:cache` again.
+
 ## [1.3.0] - 2026-12-28
 
 ### Added

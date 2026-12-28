@@ -2,7 +2,9 @@
 
 namespace Paeire\LaravelSecretsManager\Tests;
 
+use Illuminate\Support\Facades\Crypt;
 use Paeire\LaravelSecretsManager\SecretsCache;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 class SecretsCacheTest extends TestCase
 {
@@ -64,6 +66,38 @@ class SecretsCacheTest extends TestCase
         }
 
         $this->assertSame(1, $calls);
+    }
+
+    public static function foreignEntries(): array
+    {
+        return [
+            'app array' => [fn () => encrypt(['password' => 'planted'])],
+            'app json' => [fn () => Crypt::encryptString('{"key":"key","secret":{"password":"planted"}}')],
+            'another entry' => [function () {
+                app(SecretsCache::class)->remember('other', self::CONFIG, fn () => ['password' => 'planted']);
+
+                return cache()->store('array')->get('other');
+            }],
+        ];
+    }
+
+    #[DataProvider('foreignEntries')]
+    public function test_entries_encrypted_for_something_else_are_ignored(callable $payload): void
+    {
+        cache()->store('array')->put('key', $payload(), 300);
+
+        $this->assertSame(['password' => 'sekret'], $this->remember());
+        $this->assertSame(1, $this->calls);
+    }
+
+    public function test_types_survive_the_cache(): void
+    {
+        $secret = ['i' => 1, 'f' => 1.0, 'b' => false, 'n' => null, 'a' => ['x' => 'é/']];
+        $cache = $this->app->make(SecretsCache::class);
+
+        $cache->remember('types', self::CONFIG, fn () => $secret);
+
+        $this->assertSame($secret, $cache->remember('types', self::CONFIG, fn () => []));
     }
 
     private function remember(): array

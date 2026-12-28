@@ -67,7 +67,8 @@ class SecretsCache
         $secret = $fetch();
 
         try {
-            $this->store($config)->put($key, $encrypter->encrypt($secret), (int) ($config['ttl'] ?? 0));
+            $payload = json_encode(['key' => $key, 'secret' => $secret], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
+            $this->store($config)->put($key, $encrypter->encryptString($payload), (int) ($config['ttl'] ?? 0));
         } catch (\Throwable $e) {
             return $secret;
         }
@@ -84,9 +85,9 @@ class SecretsCache
                 return null;
             }
 
-            $secret = $encrypter->decrypt($payload);
+            $entry = json_decode($encrypter->decryptString($payload), true);
 
-            return is_array($secret) ? $secret : null;
+            return ($entry['key'] ?? null) === $key && is_array($entry['secret'] ?? null) ? $entry['secret'] : null;
         } catch (\Throwable $e) {
             return null;
         }
@@ -100,11 +101,16 @@ class SecretsCache
             $key = (string) base64_decode(substr($key, 7));
         }
 
-        try {
-            return new Encrypter($key, config('app.cipher') ?? 'AES-256-CBC');
-        } catch (\Throwable $e) {
+        $cipher = config('app.cipher') ?? 'AES-256-CBC';
+
+        if (! Encrypter::supported($key, $cipher)) {
             return null;
         }
+
+        return new Encrypter(
+            hash_hkdf('sha256', $key, strlen($key), 'paeire/laravel-secrets-manager cache'),
+            $cipher
+        );
     }
 
     /**
