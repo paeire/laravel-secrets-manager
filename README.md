@@ -127,9 +127,8 @@ this package, and the secrets are loaded into memory on every boot.
 
 Keep in mind:
 
-- Run those commands by their full name from the command line. Calling them through
-  `Artisan::call()` or abbreviating them (`config:cac`) is not detected, and the secrets
-  would be written to the file.
+- This also covers `Artisan::call('config:cache')` and abbreviated names. If your app
+  replaces Laravel's `config:cache` command with its own, check the generated file.
 - Laravel does not read `.env` when the configuration is cached, so the AWS credentials
   must come from an IAM role or from real environment variables.
 - `env('MY_SECRET')` inside a `config/*.php` file is not resolved from the secret. Use the

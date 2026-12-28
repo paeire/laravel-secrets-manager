@@ -3,11 +3,40 @@
 namespace Paeire\LaravelSecretsManager;
 
 use Aws\SecretsManager\SecretsManagerClient;
+use Illuminate\Foundation\Console\ConfigCacheCommand as BaseConfigCacheCommand;
 use Illuminate\Support\ServiceProvider;
+use Paeire\LaravelSecretsManager\Console\ConfigCacheCommand;
 use Paeire\LaravelSecretsManager\Console\RefreshSecretsCommand;
 
 class SecretsServiceProvider extends ServiceProvider
 {
+    private static bool $skipSecrets = false;
+
+    private static array $originalEnv = [];
+
+    public static function withoutSecrets(callable $callback): mixed
+    {
+        $exported = [];
+
+        foreach (self::$originalEnv as $key => $original) {
+            $exported[$key] = self::readEnv($key);
+            self::writeEnv($key, $original);
+        }
+
+        $previous = self::$skipSecrets;
+        self::$skipSecrets = true;
+
+        try {
+            return $callback();
+        } finally {
+            self::$skipSecrets = $previous;
+
+            foreach ($exported as $key => $values) {
+                self::writeEnv($key, $values);
+            }
+        }
+    }
+
     public function register(): void
     {
         // Merge defaults FIRST so config('secrets.*') always resolves, whether
@@ -17,7 +46,12 @@ class SecretsServiceProvider extends ServiceProvider
 
         $this->app->singleton(SecretsCache::class);
 
-        if ($this->isCachingConfig()) {
+        $this->app->extend(
+            BaseConfigCacheCommand::class,
+            fn ($command, $app) => new ConfigCacheCommand($app['files'])
+        );
+
+        if (self::$skipSecrets || $this->isCachingConfig()) {
             return;
         }
 
@@ -79,9 +113,34 @@ class SecretsServiceProvider extends ServiceProvider
             default => (string) $value,
         };
 
-        putenv("{$key}={$string}");
-        $_ENV[$key] = $string;
-        $_SERVER[$key] = $string;
+        self::$originalEnv[$key] ??= self::readEnv($key);
+        self::writeEnv($key, [$string, $string, $string]);
+    }
+
+    private static function readEnv(string $key): array
+    {
+        $value = getenv($key);
+
+        return [$value === false ? null : $value, $_ENV[$key] ?? null, $_SERVER[$key] ?? null];
+    }
+
+    private static function writeEnv(string $key, array $values): void
+    {
+        [$process, $env, $server] = $values;
+
+        putenv($process === null ? $key : "{$key}={$process}");
+
+        if ($env === null) {
+            unset($_ENV[$key]);
+        } else {
+            $_ENV[$key] = $env;
+        }
+
+        if ($server === null) {
+            unset($_SERVER[$key]);
+        } else {
+            $_SERVER[$key] = $server;
+        }
     }
 
     /**

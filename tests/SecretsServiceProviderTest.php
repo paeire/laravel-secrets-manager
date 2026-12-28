@@ -2,6 +2,7 @@
 
 namespace Paeire\LaravelSecretsManager\Tests;
 
+use Paeire\LaravelSecretsManager\Console\ConfigCacheCommand;
 use Paeire\LaravelSecretsManager\Tests\Fakes\FakeSecretsServiceProvider;
 
 class SecretsServiceProviderTest extends TestCase
@@ -236,6 +237,40 @@ class SecretsServiceProviderTest extends TestCase
             $this->registerSecrets();
         } finally {
             $_SERVER['argv'] = $argv;
+        }
+    }
+
+    public function test_config_cache_called_from_code_does_not_write_secrets(): void
+    {
+        config()->set('secrets.full_config', true);
+        config()->set('secrets.secret_id', 'app-secret');
+
+        FakeSecretsServiceProvider::$secrets = [
+            'app-secret' => ['PROGRAMMATIC_SECRET' => 'sekret'],
+        ];
+
+        try {
+            $this->registerSecrets();
+            $command = $this->app->make(\Illuminate\Foundation\Console\ConfigCacheCommand::class);
+
+            $this->assertInstanceOf(ConfigCacheCommand::class, $command);
+
+            FakeSecretsServiceProvider::withoutSecrets(function () {
+                $this->assertNull(env('PROGRAMMATIC_SECRET'));
+                $this->assertFalse(getenv('PROGRAMMATIC_SECRET'));
+
+                config()->set('PROGRAMMATIC_SECRET', null);
+                $this->registerSecrets();
+
+                $this->assertNull(config('PROGRAMMATIC_SECRET'));
+            });
+
+            $this->assertSame('sekret', env('PROGRAMMATIC_SECRET'));
+            $this->assertSame('sekret', getenv('PROGRAMMATIC_SECRET'));
+            $this->assertSame(1, FakeSecretsServiceProvider::$fetchCount);
+        } finally {
+            putenv('PROGRAMMATIC_SECRET');
+            unset($_ENV['PROGRAMMATIC_SECRET'], $_SERVER['PROGRAMMATIC_SECRET']);
         }
     }
 
