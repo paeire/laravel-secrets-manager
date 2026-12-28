@@ -196,6 +196,13 @@ class SecretsServiceProviderTest extends TestCase
         $this->assertCommandSkipsSecrets('optimize');
     }
 
+    public function test_an_argument_named_like_the_command_does_not_skip_secrets(): void
+    {
+        $this->registerSecretsDuring('queue:work', 'optimize');
+
+        $this->assertSame('sk_test_123', config('services.stripe.key'));
+    }
+
     public function test_other_commands_still_load_secrets(): void
     {
         $this->registerSecretsDuring('optimize:clear');
@@ -218,7 +225,7 @@ class SecretsServiceProviderTest extends TestCase
         $this->assertTrue(config('secrets.rds_rotation'));
     }
 
-    protected function registerSecretsDuring(string $command): void
+    protected function registerSecretsDuring(string ...$arguments): void
     {
         config()->set('secrets.full_config', true);
         config()->set('secrets.secret_id', 'app-secret');
@@ -231,7 +238,7 @@ class SecretsServiceProviderTest extends TestCase
         ];
 
         $argv = $_SERVER['argv'];
-        $_SERVER['argv'] = ['artisan', $command];
+        $_SERVER['argv'] = ['artisan', ...$arguments];
 
         try {
             $this->registerSecrets();
