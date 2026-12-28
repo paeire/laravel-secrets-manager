@@ -71,10 +71,9 @@ class SecretsServiceProvider extends ServiceProvider
     }
 
     /**
-     * Load the general secret. Each key is applied to the config repository and
-     * also exported to the process environment, so a value works whether the
-     * app reads it via config() (e.g. "database.connections.mysql.host") or via
-     * env() (e.g. a flat "RECAPTCHA_SECRET_LOG_KEY").
+     * Load the general secret. Each key is applied to the config repository;
+     * flat names (e.g. "RECAPTCHA_SECRET_LOG_KEY") are also exported to the
+     * process environment, so they work via env() too.
      */
     protected function loadFullConfig(): void
     {
@@ -98,12 +97,12 @@ class SecretsServiceProvider extends ServiceProvider
 
     /**
      * Mirror a scalar secret value into the process environment so it is
-     * reachable through env(), not only config(). Structured (array) values
-     * can't be represented as env vars, so they are left to config() only.
+     * reachable through env(), not only config(). Config paths (dotted keys)
+     * and structured (array) values are left to config() only.
      */
-    protected function exportEnv(string $key, mixed $value): void
+    protected function exportEnv(string $key, #[\SensitiveParameter] mixed $value): void
     {
-        if (is_array($value)) {
+        if (is_array($value) || ! preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $key)) {
             return;
         }
 

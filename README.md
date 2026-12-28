@@ -56,11 +56,10 @@ All settings are driven by environment variables (see `config/secrets.php`):
 ### Mode 1 Full config
 
 Set `FULL_CONFIG=true`. Each key in the secret's JSON is applied to the config
-repository **and** exported to the process environment, so it works whether your code
-reads it via `config()` or via `env()`:
+repository. Flat variable names are also exported to the process environment:
 
 - Keys that are **Laravel config paths** (e.g. `database.connections.mysql.host`) override
-  that config value directly.
+  that config value directly and are not exported, so child processes don't inherit them.
 - Keys that are **flat variable names** (e.g. `RECAPTCHA_SECRET_KEY`) are reachable
   through `env('RECAPTCHA_SECRET_KEY')` as well as `config('RECAPTCHA_SECRET_KEY')`.
 
