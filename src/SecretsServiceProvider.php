@@ -17,6 +17,10 @@ class SecretsServiceProvider extends ServiceProvider
 
         $this->app->singleton(SecretsCache::class);
 
+        if ($this->isCachingConfig()) {
+            return;
+        }
+
         if (config('secrets.full_config')) {
             $this->loadFullConfig();
         }
@@ -24,6 +28,12 @@ class SecretsServiceProvider extends ServiceProvider
         if (config('secrets.rds_rotation')) {
             $this->loadRdsRotation();
         }
+    }
+
+    protected function isCachingConfig(): bool
+    {
+        return $this->app->runningInConsole()
+            && array_intersect($_SERVER['argv'] ?? [], ['config:cache', 'optimize']) !== [];
     }
 
     /**

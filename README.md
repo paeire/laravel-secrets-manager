@@ -119,6 +119,26 @@ php artisan secrets:refresh --rds      # only the RDS secret
 The command runs in its own process, so it invalidates the cache; the fresh values are
 loaded on the next request/boot.
 
+## Config caching
+
+`php artisan config:cache` and `php artisan optimize` skip secret loading, so secrets are
+not written to `bootstrap/cache/config.php`. The cached file keeps only the settings of
+this package, and the secrets are loaded into memory on every boot.
+
+Keep in mind:
+
+- Run those commands by their full name from the command line. Calling them through
+  `Artisan::call()` or abbreviating them (`config:cac`) is not detected, and the secrets
+  would be written to the file.
+- Laravel does not read `.env` when the configuration is cached, so the AWS credentials
+  must come from an IAM role or from real environment variables.
+- `env('MY_SECRET')` inside a `config/*.php` file is not resolved from the secret. Use the
+  config path as the key in the secret instead (e.g. `services.recaptcha.secret`).
+
+Earlier versions did write the secrets to that file. After upgrading, run
+`php artisan config:cache` again and treat old build artifacts that include it as
+sensitive.
+
 ## Failure handling
 
 By default, a failure to load secrets is logged (without leaking values) and the app

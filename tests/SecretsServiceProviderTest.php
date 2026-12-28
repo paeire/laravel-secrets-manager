@@ -185,6 +185,60 @@ class SecretsServiceProviderTest extends TestCase
         $this->assertSame(2, FakeSecretsServiceProvider::$fetchCount);
     }
 
+    public function test_config_cache_does_not_load_secrets(): void
+    {
+        $this->assertCommandSkipsSecrets('config:cache');
+    }
+
+    public function test_optimize_does_not_load_secrets(): void
+    {
+        $this->assertCommandSkipsSecrets('optimize');
+    }
+
+    public function test_other_commands_still_load_secrets(): void
+    {
+        $this->registerSecretsDuring('optimize:clear');
+
+        $this->assertSame('sk_test_123', config('services.stripe.key'));
+        $this->assertSame('sekret', config('database.connections.mysql.password'));
+        $this->assertSame(2, FakeSecretsServiceProvider::$fetchCount);
+    }
+
+    protected function assertCommandSkipsSecrets(string $command): void
+    {
+        $password = config('database.connections.mysql.password');
+
+        $this->registerSecretsDuring($command);
+
+        $this->assertNull(config('services.stripe.key'));
+        $this->assertSame($password, config('database.connections.mysql.password'));
+        $this->assertSame(0, FakeSecretsServiceProvider::$fetchCount);
+        $this->assertTrue(config('secrets.full_config'));
+        $this->assertTrue(config('secrets.rds_rotation'));
+    }
+
+    protected function registerSecretsDuring(string $command): void
+    {
+        config()->set('secrets.full_config', true);
+        config()->set('secrets.secret_id', 'app-secret');
+        config()->set('secrets.rds_rotation', true);
+        config()->set('secrets.rds_secret_id', 'rds-secret');
+
+        FakeSecretsServiceProvider::$secrets = [
+            'app-secret' => ['services.stripe.key' => 'sk_test_123'],
+            'rds-secret' => ['password' => 'sekret'],
+        ];
+
+        $argv = $_SERVER['argv'];
+        $_SERVER['argv'] = ['artisan', $command];
+
+        try {
+            $this->registerSecrets();
+        } finally {
+            $_SERVER['argv'] = $argv;
+        }
+    }
+
     /**
      * Temporarily set an environment variable that Laravel's env() helper reads.
      */
