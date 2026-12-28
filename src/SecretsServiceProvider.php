@@ -3,11 +3,40 @@
 namespace Paeire\LaravelSecretsManager;
 
 use Aws\SecretsManager\SecretsManagerClient;
+use Illuminate\Foundation\Console\ConfigCacheCommand as BaseConfigCacheCommand;
 use Illuminate\Support\ServiceProvider;
+use Paeire\LaravelSecretsManager\Console\ConfigCacheCommand;
 use Paeire\LaravelSecretsManager\Console\RefreshSecretsCommand;
 
 class SecretsServiceProvider extends ServiceProvider
 {
+    private static bool $skipSecrets = false;
+
+    private static array $originalEnv = [];
+
+    public static function withoutSecrets(callable $callback): mixed
+    {
+        $exported = [];
+
+        foreach (self::$originalEnv as $key => $original) {
+            $exported[$key] = self::readEnv($key);
+            self::writeEnv($key, $original);
+        }
+
+        $previous = self::$skipSecrets;
+        self::$skipSecrets = true;
+
+        try {
+            return $callback();
+        } finally {
+            self::$skipSecrets = $previous;
+
+            foreach ($exported as $key => $values) {
+                self::writeEnv($key, $values);
+            }
+        }
+    }
+
     public function register(): void
     {
         // Merge defaults FIRST so config('secrets.*') always resolves, whether
@@ -16,6 +45,15 @@ class SecretsServiceProvider extends ServiceProvider
         $this->mergeConfigFrom(__DIR__ . '/../config/secrets.php', 'secrets');
 
         $this->app->singleton(SecretsCache::class);
+
+        $this->app->extend(
+            BaseConfigCacheCommand::class,
+            fn ($command, $app) => new ConfigCacheCommand($app['files'])
+        );
+
+        if (self::$skipSecrets || $this->isCachingConfig()) {
+            return;
+        }
 
         if (config('secrets.full_config')) {
             $this->loadFullConfig();
@@ -26,11 +64,16 @@ class SecretsServiceProvider extends ServiceProvider
         }
     }
 
+    protected function isCachingConfig(): bool
+    {
+        return $this->app->runningInConsole()
+            && array_intersect($_SERVER['argv'] ?? [], ['config:cache', 'optimize']) !== [];
+    }
+
     /**
-     * Load the general secret. Each key is applied to the config repository and
-     * also exported to the process environment, so a value works whether the
-     * app reads it via config() (e.g. "database.connections.mysql.host") or via
-     * env() (e.g. a flat "RECAPTCHA_SECRET_LOG_KEY").
+     * Load the general secret. Each key is applied to the config repository;
+     * flat names (e.g. "RECAPTCHA_SECRET_LOG_KEY") are also exported to the
+     * process environment, so they work via env() too.
      */
     protected function loadFullConfig(): void
     {
@@ -54,12 +97,12 @@ class SecretsServiceProvider extends ServiceProvider
 
     /**
      * Mirror a scalar secret value into the process environment so it is
-     * reachable through env(), not only config(). Structured (array) values
-     * can't be represented as env vars, so they are left to config() only.
+     * reachable through env(), not only config(). Config paths (dotted keys)
+     * and structured (array) values are left to config() only.
      */
-    protected function exportEnv(string $key, mixed $value): void
+    protected function exportEnv(string $key, #[\SensitiveParameter] mixed $value): void
     {
-        if (is_array($value)) {
+        if (is_array($value) || ! preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/D', $key)) {
             return;
         }
 
@@ -69,9 +112,34 @@ class SecretsServiceProvider extends ServiceProvider
             default => (string) $value,
         };
 
-        putenv("{$key}={$string}");
-        $_ENV[$key] = $string;
-        $_SERVER[$key] = $string;
+        self::$originalEnv[$key] ??= self::readEnv($key);
+        self::writeEnv($key, [$string, $string, $string]);
+    }
+
+    private static function readEnv(string $key): array
+    {
+        $value = getenv($key);
+
+        return [$value === false ? null : $value, $_ENV[$key] ?? null, $_SERVER[$key] ?? null];
+    }
+
+    private static function writeEnv(string $key, array $values): void
+    {
+        [$process, $env, $server] = $values;
+
+        putenv($process === null ? $key : "{$key}={$process}");
+
+        if ($env === null) {
+            unset($_ENV[$key]);
+        } else {
+            $_ENV[$key] = $env;
+        }
+
+        if ($server === null) {
+            unset($_SERVER[$key]);
+        } else {
+            $_SERVER[$key] = $server;
+        }
     }
 
     /**
@@ -125,7 +193,13 @@ class SecretsServiceProvider extends ServiceProvider
             'SecretId' => $secretId,
         ]);
 
-        return json_decode($result['SecretString'] ?? '{}', true) ?: [];
+        $secret = json_decode($result['SecretString'] ?? '', true);
+
+        if (! is_array($secret) || $secret === []) {
+            throw new \UnexpectedValueException("Secret [{$secretId}] is not a non-empty JSON object.");
+        }
+
+        return $secret;
     }
 
     /**

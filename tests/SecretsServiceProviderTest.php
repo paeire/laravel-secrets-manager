@@ -2,6 +2,7 @@
 
 namespace Paeire\LaravelSecretsManager\Tests;
 
+use Paeire\LaravelSecretsManager\Console\ConfigCacheCommand;
 use Paeire\LaravelSecretsManager\Tests\Fakes\FakeSecretsServiceProvider;
 
 class SecretsServiceProviderTest extends TestCase
@@ -183,6 +184,94 @@ class SecretsServiceProviderTest extends TestCase
 
         // rds_cache defaults to disabled: rotation must always re-fetch.
         $this->assertSame(2, FakeSecretsServiceProvider::$fetchCount);
+    }
+
+    public function test_config_cache_does_not_load_secrets(): void
+    {
+        $this->assertCommandSkipsSecrets('config:cache');
+    }
+
+    public function test_optimize_does_not_load_secrets(): void
+    {
+        $this->assertCommandSkipsSecrets('optimize');
+    }
+
+    public function test_other_commands_still_load_secrets(): void
+    {
+        $this->registerSecretsDuring('optimize:clear');
+
+        $this->assertSame('sk_test_123', config('services.stripe.key'));
+        $this->assertSame('sekret', config('database.connections.mysql.password'));
+        $this->assertSame(2, FakeSecretsServiceProvider::$fetchCount);
+    }
+
+    protected function assertCommandSkipsSecrets(string $command): void
+    {
+        $password = config('database.connections.mysql.password');
+
+        $this->registerSecretsDuring($command);
+
+        $this->assertNull(config('services.stripe.key'));
+        $this->assertSame($password, config('database.connections.mysql.password'));
+        $this->assertSame(0, FakeSecretsServiceProvider::$fetchCount);
+        $this->assertTrue(config('secrets.full_config'));
+        $this->assertTrue(config('secrets.rds_rotation'));
+    }
+
+    protected function registerSecretsDuring(string $command): void
+    {
+        config()->set('secrets.full_config', true);
+        config()->set('secrets.secret_id', 'app-secret');
+        config()->set('secrets.rds_rotation', true);
+        config()->set('secrets.rds_secret_id', 'rds-secret');
+
+        FakeSecretsServiceProvider::$secrets = [
+            'app-secret' => ['services.stripe.key' => 'sk_test_123'],
+            'rds-secret' => ['password' => 'sekret'],
+        ];
+
+        $argv = $_SERVER['argv'];
+        $_SERVER['argv'] = ['artisan', $command];
+
+        try {
+            $this->registerSecrets();
+        } finally {
+            $_SERVER['argv'] = $argv;
+        }
+    }
+
+    public function test_config_cache_called_from_code_does_not_write_secrets(): void
+    {
+        config()->set('secrets.full_config', true);
+        config()->set('secrets.secret_id', 'app-secret');
+
+        FakeSecretsServiceProvider::$secrets = [
+            'app-secret' => ['PROGRAMMATIC_SECRET' => 'sekret'],
+        ];
+
+        try {
+            $this->registerSecrets();
+            $command = $this->app->make(\Illuminate\Foundation\Console\ConfigCacheCommand::class);
+
+            $this->assertInstanceOf(ConfigCacheCommand::class, $command);
+
+            FakeSecretsServiceProvider::withoutSecrets(function () {
+                $this->assertNull(env('PROGRAMMATIC_SECRET'));
+                $this->assertFalse(getenv('PROGRAMMATIC_SECRET'));
+
+                config()->set('PROGRAMMATIC_SECRET', null);
+                $this->registerSecrets();
+
+                $this->assertNull(config('PROGRAMMATIC_SECRET'));
+            });
+
+            $this->assertSame('sekret', env('PROGRAMMATIC_SECRET'));
+            $this->assertSame('sekret', getenv('PROGRAMMATIC_SECRET'));
+            $this->assertSame(1, FakeSecretsServiceProvider::$fetchCount);
+        } finally {
+            putenv('PROGRAMMATIC_SECRET');
+            unset($_ENV['PROGRAMMATIC_SECRET'], $_SERVER['PROGRAMMATIC_SECRET']);
+        }
     }
 
     /**
