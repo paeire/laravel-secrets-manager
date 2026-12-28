@@ -96,6 +96,11 @@ With `RDS_READ_WRITE=true`, the resolved host is also written to
 
 ## Caching
 
+Cached secrets are encrypted with your `APP_KEY`, and entries that were not written with
+that key are ignored and fetched again. Without a valid `APP_KEY` in the environment
+(for example, when the key itself comes from the secret) nothing is cached and every boot
+calls AWS.
+
 General secrets change rarely, so caching avoids an AWS call on every boot. RDS rotation
 secrets are **not cached by default** on purpose: a cached, rotated password would break
 authentication.
