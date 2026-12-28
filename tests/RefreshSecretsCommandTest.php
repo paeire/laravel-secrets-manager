@@ -42,4 +42,24 @@ class RefreshSecretsCommandTest extends TestCase
             ->expectsOutputToContain('RDS secrets cache')
             ->assertExitCode(0);
     }
+
+    public function test_refresh_fails_when_an_enabled_cache_cannot_be_cleared(): void
+    {
+        config()->set('secrets.cache', ['enabled' => true, 'store' => 'missing', 'ttl' => 300]);
+        config()->set('secrets.rds_cache', ['enabled' => true, 'store' => 'array', 'ttl' => 60]);
+        config()->set('secrets.secret_id', 'app-secret');
+        config()->set('secrets.rds_secret_id', 'rds-secret');
+
+        $this->artisan('secrets:refresh')
+            ->expectsOutputToContain('Could not clear the general')
+            ->assertExitCode(1);
+    }
+
+    public function test_refresh_succeeds_when_the_broken_cache_is_disabled(): void
+    {
+        config()->set('secrets.cache', ['enabled' => false, 'store' => 'missing', 'ttl' => 300]);
+        config()->set('secrets.secret_id', 'app-secret');
+
+        $this->artisan('secrets:refresh --general')->assertExitCode(0);
+    }
 }

@@ -120,6 +120,9 @@ php artisan secrets:refresh --general  # only the general secret
 php artisan secrets:refresh --rds      # only the RDS secret
 ```
 
+If caching is enabled and the store can't be reached, the command prints an error and
+exits with code 1.
+
 The command runs in its own process, so it invalidates the cache; the fresh values are
 loaded on the next request/boot.
 

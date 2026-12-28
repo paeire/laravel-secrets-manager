@@ -108,16 +108,19 @@ class SecretsCache
     }
 
     /**
-     * Forget a cached secret so it is re-fetched on the next boot.
+     * Forget a cached secret so it is re-fetched on the next boot. Returns
+     * false when caching is enabled but the store could not be cleared.
      *
      * @param  array{enabled?: bool, store?: string|null, ttl?: int}  $config
      */
-    public function forget(string $key, array $config): void
+    public function forget(string $key, array $config): bool
     {
         try {
             $this->store($config)->forget($key);
+
+            return true;
         } catch (\Throwable $e) {
-            // No cache configured (or unreachable): nothing to clear.
+            return empty($config['enabled']);
         }
     }
 

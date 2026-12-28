@@ -22,26 +22,40 @@ class RefreshSecretsCommand extends Command
     {
         $onlyGeneral = (bool) $this->option('general');
         $onlyRds = (bool) $this->option('rds');
+        $cleared = true;
         $both = ! $onlyGeneral && ! $onlyRds; // no flags: clear both
 
         if ($both || $onlyGeneral) {
-            $cache->forget(
+            $cleared = $this->report('general', $cache->forget(
                 SecretsCache::fullKey(config('secrets.secret_id')),
                 config('secrets.cache', [])
-            );
-            $this->info('Cleared general secrets cache.');
+            ));
         }
 
         if ($both || $onlyRds) {
-            $cache->forget(
+            $cleared = $this->report('RDS', $cache->forget(
                 SecretsCache::rdsKey(config('secrets.rds_secret_id')),
                 config('secrets.rds_cache', [])
-            );
-            $this->info('Cleared RDS secrets cache.');
+            )) && $cleared;
+        }
+
+        if (! $cleared) {
+            return self::FAILURE;
         }
 
         $this->line('Secrets will be reloaded from AWS on the next boot.');
 
         return self::SUCCESS;
+    }
+
+    protected function report(string $name, bool $cleared): bool
+    {
+        if ($cleared) {
+            $this->info("Cleared {$name} secrets cache.");
+        } else {
+            $this->error("Could not clear the {$name} secrets cache. Old values may still be in use.");
+        }
+
+        return $cleared;
     }
 }
