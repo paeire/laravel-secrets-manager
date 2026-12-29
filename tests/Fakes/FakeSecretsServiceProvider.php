@@ -2,20 +2,12 @@
 
 namespace Paeire\LaravelSecretsManager\Tests\Fakes;
 
+use Paeire\LaravelSecretsManager\Secret;
+use Paeire\LaravelSecretsManager\SecretSource;
 use Paeire\LaravelSecretsManager\SecretsServiceProvider;
 
-/**
- * Test double that replaces the AWS call in {@see SecretsServiceProvider} with
- * in-memory data, and counts how many times a secret is actually fetched so
- * caching behaviour can be asserted. No network is used.
- */
-class FakeSecretsServiceProvider extends SecretsServiceProvider
+class FakeSecretsServiceProvider extends SecretsServiceProvider implements SecretSource
 {
-    /**
-     * Map of secretId => array payload, or a Throwable to simulate a failure.
-     *
-     * @var array<string, array<string, mixed>|\Throwable>
-     */
     public static array $secrets = [];
 
     public static int $fetchCount = 0;
@@ -26,20 +18,24 @@ class FakeSecretsServiceProvider extends SecretsServiceProvider
         static::$fetchCount = 0;
     }
 
-    protected function fetchSecret(string $secretId): array
+    public function register(): void
+    {
+        $this->app->instance(SecretSource::class, $this);
+
+        parent::register();
+    }
+
+    public function get(string $secretId): Secret
     {
         static::$fetchCount++;
 
-        if (! array_key_exists($secretId, static::$secrets)) {
-            throw new \RuntimeException("No fake secret registered for [{$secretId}].");
-        }
-
-        $payload = static::$secrets[$secretId];
+        $payload = static::$secrets[$secretId]
+            ?? throw new \RuntimeException("No fake secret registered for [{$secretId}].");
 
         if ($payload instanceof \Throwable) {
             throw $payload;
         }
 
-        return $payload;
+        return new Secret($payload, 'v1');
     }
 }

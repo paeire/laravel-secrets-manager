@@ -2,8 +2,10 @@
 
 namespace Paeire\LaravelSecretsManager\Tests;
 
+use Illuminate\Filesystem\Filesystem;
 use Illuminate\Support\Facades\Crypt;
 use Paeire\LaravelSecretsManager\SecretsCache;
+use Paeire\LaravelSecretsManager\Tests\Fakes\UnserializeProbe;
 use PHPUnit\Framework\Attributes\DataProvider;
 
 class SecretsCacheTest extends TestCase
@@ -70,9 +72,13 @@ class SecretsCacheTest extends TestCase
 
     public static function foreignEntries(): array
     {
+        $times = ['fetched_at' => 0, 'fresh_until' => PHP_INT_MAX, 'expires_at' => PHP_INT_MAX];
+
         return [
-            'app array' => [fn () => encrypt(['password' => 'planted'])],
-            'app json' => [fn () => Crypt::encryptString('{"key":"key","secret":{"password":"planted"}}')],
+            'app array' => [fn () => encrypt(['key' => 'key', 'secret' => ['password' => 'planted']] + $times)],
+            'app json' => [fn () => Crypt::encryptString((string) json_encode(
+                ['key' => 'key', 'secret' => ['password' => 'planted']] + $times
+            ))],
             'another entry' => [function () {
                 app(SecretsCache::class)->remember('other', self::CONFIG, fn () => ['password' => 'planted']);
 
@@ -98,6 +104,35 @@ class SecretsCacheTest extends TestCase
         $cache->remember('types', self::CONFIG, fn () => $secret);
 
         $this->assertSame($secret, $cache->remember('types', self::CONFIG, fn () => []));
+    }
+
+    public function test_private_cache_files_are_not_unserialized(): void
+    {
+        $directory = storage_path('framework/cache/secrets');
+        $cache = $this->app->make(SecretsCache::class);
+        $calls = 0;
+        $fetch = function () use (&$calls) {
+            $calls++;
+
+            return ['password' => 'sekret'];
+        };
+        UnserializeProbe::$used = false;
+
+        try {
+            $cache->remember('key', ['store' => null] + self::CONFIG, $fetch);
+            $cache->remember('key', ['store' => null] + self::CONFIG, $fetch);
+            $this->assertSame(1, $calls);
+
+            $files = (new Filesystem())->allFiles($directory);
+            $this->assertCount(1, $files);
+            file_put_contents($files[0]->getPathname(), '9999999999'.serialize(new UnserializeProbe()));
+
+            $this->assertSame(['password' => 'sekret'], $cache->remember('key', ['store' => null] + self::CONFIG, $fetch));
+            $this->assertSame(2, $calls);
+            $this->assertFalse(UnserializeProbe::$used);
+        } finally {
+            (new Filesystem())->deleteDirectory($directory);
+        }
     }
 
     private function remember(): array
